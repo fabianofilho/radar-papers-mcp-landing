@@ -1,26 +1,86 @@
 ---
-import Layout from "../layouts/Layout.astro";
-import Hero from "../components/Hero.astro";
-import Disclaimer from "../components/Disclaimer.astro";
-import Problema from "../components/Problema.astro";
-import ComoFunciona from "../components/ComoFunciona.astro";
-import Tools from "../components/Tools.astro";
-import ComoRodar from "../components/ComoRodar.astro";
-import Footer from "../components/Footer.astro";
+import Pagina from "../components/Pagina.astro";
+import Exemplo from "../components/Exemplo.astro";
+import { GITHUB_URL, LICENSE, PROJECT } from "../consts";
+const conteudo = {
+  title: "Radar de papers: PubMed e medRxiv por tema | IA.med",
+  description: "Acompanhe PubMed e medRxiv pelos seus temas de pesquisa e receba um resumo de triagem de cada abstract. Código aberto, roda no seu computador com um modelo local.",
+  nome: "Radar de papers",
+  h1: "O que saiu no seu tema, <em>já resumido</em> para triar.",
+  resumo: "Acompanha o PubMed e o medRxiv pelos temas que você definir e resume cada abstract em problema, método, achado e relevância. Você decide o que vale abrir.",
+  apoio: "Para instalar no computador, com um modelo de linguagem local. Não há conector pronto para usar no Claude.",
+  botao: { texto: "Como instalar", href: "#tecnico" }, github: GITHUB_URL,
+  perguntas: { titulo: "O que dá <em>para pedir.</em>", itens: [
+    { titulo: "O que entrou esta semana?", texto: "Lista os papers novos de um tema ou de todos, dos mais recentes para os mais antigos, com o link de cada um.", exemplo: "O que saiu sobre calibração de modelos clínicos nos últimos 7 dias?" },
+    { titulo: "Vale abrir este?", texto: "Resume o abstract em quatro partes: problema, método, achado principal e relevância.", exemplo: "Resuma o primeiro da lista." },
+    { titulo: "Sem repetição", texto: "O mesmo paper, com o mesmo DOI, aparece uma vez só, ainda que esteja nas duas bases ou case com mais de um tema." },
+  ] },
+  leitura: { titulo: "Bom para triar, <em>não para citar.</em>", itens: [
+    { t: "O resumo sai do abstract", d: "Não do texto completo. Serve para decidir se vale abrir o paper, e não substitui a leitura." },
+    { t: "Confira os números", d: "O modelo pode interpretar um número errado, e aqui não há conferência automática. O link do original vem em toda resposta." },
+    { t: "Só aparece o que casa com os seus temas", d: "Não é varredura da literatura. Lista vazia não quer dizer que não existe estudo." },
+    { t: "Novo é pela data de entrada", d: "Conta o dia em que o paper entrou no PubMed ou no medRxiv, não a data da edição da revista." },
+  ] },
+  faq: [
+    { p: "Serve para revisão sistemática?", r: "Não sozinho. A cobertura é a dos temas que você configurou, na janela que pediu. Para revisão, faça a busca completa nas bases." },
+    { p: "E se o paper não tiver abstract?", r: "O resumo vem vazio, com o motivo. Ele não inventa a partir do título." },
+    { p: "O que sai do meu computador?", r: "As consultas ao PubMed e ao medRxiv. O resumo é feito pelo modelo local, com o abstract que já é público." },
+    { p: "Quanto tempo leva?", r: "A primeira coleta, de 30 dias, leva minutos. Depois dá para agendar uma por dia." },
+  ],
+  tecnico: { titulo: "Código aberto, <em>na sua máquina.</em>", desc: `<code>${PROJECT}</code>, licença ${LICENSE}. <a class="passo-link" href="${GITHUB_URL}" target="_blank" rel="noopener">Ver no GitHub</a>`, blocos: [
+    { titulo: "Instalar no computador", partes: [
+      { p: "Precisa de Python 3.12+, uv e um modelo local com API compatível com a da OpenAI (llama.cpp, Ollama ou LM Studio)." },
+      { code: `git clone ${GITHUB_URL}.git
+cd radar-papers-mcp
+uv sync
+cp .env.example .env
+# opcional: PUBMED_API_KEY eleva o limite da NCBI de 3 para 10 req/s
 
-const title = "radar-papers-mcp: monitor de PubMed e medRxiv com resumo em LLM local";
-const description =
-  "Servidor MCP open source que monitora PubMed e medRxiv por tópicos e resume os papers com um LLM local, numa base local deduplicada por DOI. Resumo de triagem, não substitui a leitura. Um projeto IA.med.";
+uv run papers-cli topicos
+uv run papers-cli sync --dias 30
+uv run papers-cli buscar "multicalibração"` },
+      { p: "Para ligar ao Claude Code, com caminhos absolutos:" },
+      { code: `claude mcp add radar-papers --scope user \\
+  -e DUCKDB_PATH=/caminho/para/radar-papers-mcp/data/papers.duckdb \\
+  -e TOPICOS_PATH=/caminho/para/radar-papers-mcp/config/topicos.yaml \\
+  -e QWEN_ENDPOINT=http://127.0.0.1:8080/v1 \\
+  -e QWEN_MODEL=local-model \\
+  -- uv --directory /caminho/para/radar-papers-mcp run radar-papers-mcp` },
+    ] },
+    { titulo: "Definir os temas", partes: [
+      { p: "Cada tema tem duas configurações em <code>config/topicos.yaml</code>, porque o medRxiv não busca por termo e o filtro é feito no seu computador." },
+      { code: `topicos:
+  - nome: multicalibração
+    pubmed: multicalibration[All Fields]   # sintaxe das E-utilities
+    medrxiv:                               # palavras simples
+      - multicalibration
+      - multi-calibration`, lang: "yaml" },
+    ] },
+    { titulo: "Coletar todo dia", partes: [
+      { p: "Timer systemd às 04:10, com até 30 minutos de atraso aleatório. Se uma fonte falhar, a coleta grava o que as outras trouxeram, registra a falha e sai com código 1." },
+      { code: `cp deploy/radar-papers-sync.service deploy/radar-papers-sync.timer \\
+   deploy/radar-papers-sync-falha.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now radar-papers-sync.timer` },
+    ] },
+    { titulo: "Ferramentas", partes: [
+      { code: `buscar_papers_novos(
+    topico: str = "",   # vazio = todos
+    dias: int = 7,      # 1 a 365
+    limite: int = 50,   # 1 a 200
+)
+
+resumir_paper(paper_id: str)   # a chave da busca, em geral o DOI`, lang: "python" },
+      { p: "O resumo fica guardado: o mesmo paper não é resumido duas vezes. Com o modelo fora do ar, <code>resumo</code> vem nulo e o aviso diz o motivo." },
+    ] },
+  ] },
+  rodape: "Resumo de triagem gerado por modelo de linguagem: confira sempre o abstract original. Ferramenta de pesquisa, não é fonte oficial nem dispositivo médico.",
+} as const;
+// Resumo real do README do projeto.
+const linhas = [
+  { r: "Problema", v: "Validação externa e redesenvolvimento de modelos preditivos de mortalidade após revisão da equipe de emergência." },
+  { r: "Método", v: "Coorte multicêntrica em quatro hospitais, 1.937 adultos." },
+  { r: "Achado principal", v: "O modelo original discriminou bem (AUC 0,80), mas com estimativas variáveis entre hospitais; o novo chegou a AUC 0,84 com menos variáveis." },
+];
 ---
-
-<Layout title={title} description={description}>
-  <main>
-    <Hero />
-    <Disclaimer />
-    <Problema />
-    <ComoFunciona />
-    <Tools />
-    <ComoRodar />
-  </main>
-  <Footer />
-</Layout>
+<Pagina {...conteudo as any}><Exemplo slot="exemplo" pergunta="Resuma este paper" data="Modelo local" titulo="Mortality risk ranking after medical emergency team review..." linhas={linhas} pe="Resumo real, abreviado. A resposta traz também o link do original." /></Pagina>
